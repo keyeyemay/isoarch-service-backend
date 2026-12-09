@@ -40,6 +40,20 @@ class ServiceResponse(ServiceDraftResponse):
     likes_count: int
 
 
+class ServicePageResponse(BaseModel):
+    total: int = Field(description="Всего записей, подходящих под фильтры")
+    page: int = Field(description="Номер страницы, начиная с 1")
+    limit: int = Field(description="Размер страницы")
+    data: list[ServiceResponse]
+
+
+class RandomFeedResponse(BaseModel):
+    batch: int = Field(description="Номер набора из 100 карточек в этой сессии, начиная с 1")
+    ordinal: int = Field(description="Порядковый номер карточки в наборе, 1..size")
+    size: int = Field(description="Размер набора (100 или меньше, если услуг меньше)")
+    item: ServiceResponse
+
+
 class PublishRequest(InputModel):
     title: str | None = Field(default=None, min_length=1, max_length=255, description="Название; если не задано, сохраняется прежнее")
     description: str = Field(min_length=1, max_length=10000, description="Описание рациона и результатов исследования")

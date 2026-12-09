@@ -5,6 +5,10 @@
 
 FastAPI · SQLAlchemy · PostgreSQL 16 · Redis 7 · MinIO · SPA на JavaScript.
 
+- **Фронтенд (React SPA, ЛР5–ЛР7):** [isoarch-service-frontend](https://github.com/keyeyemay/isoarch-service-frontend)
+- **Демо на GitHub Pages (mock-данные):** https://keyeyemay.github.io/isoarch-service-frontend/
+- **Бэкенд:** https://github.com/keyeyemay/isoarch-service-backend (ветки по лабораторным: `lab1-…` – `lab4-completed-spa-backend`)
+
 ## Что изменено после ЛР3
 
 Фиксированный пользователь заменён авторизацией через серверные сессии в Redis
@@ -21,6 +25,7 @@ FastAPI · SQLAlchemy · PostgreSQL 16 · Redis 7 · MinIO · SPA на JavaScrip
 - [Соответствие требованиям и сдача](docs/lr4_submission.md)
 - [Показ Swagger → cookie → Postman → Redis, скриншоты 1–9](docs/lr4_demo_steps.md)
 - [Подготовка к защите ЛР4](docs/lr4_defense_preparation.md)
+- [Индексы, пагинация и лента в Redis: порядок показа и скриншоты](docs/pagination_demo_steps.md)
 - Диаграмма последовательности: [HTTP-сценарий](docs/lr4_sequence_preview.png),
   [операции доменов](docs/lr4_sequence_domains_preview.png)
 - Postman: [полная коллекция](postman_collection.json), [коллекция для показа](postman_demo_collection.json)
@@ -82,7 +87,9 @@ MinIO, а в пустую БД добавляются демонстрацион
 | POST | `/auth/login` | Гость: `username`, `password`; 200, пользователь и Set-Cookie |
 | POST | `/auth/logout` | Удалить текущую сессию и cookie; 204; повторный выход допустим |
 | GET | `/auth/me` | Сессия: пользователь без пароля; 200 |
-| GET | `/services` | Публичный список опубликованных; фильтры `c13_max`, `filter` |
+| GET | `/services` | Публичный список опубликованных; фильтры `c13_max`, `filter`; пагинация `page` (с 1), `limit` (1–100, по умолчанию 10); ответ `{total, page, limit, data}` |
+| POST | `/services/random-feed` | Публичная лента из Redis: создать набор из 100 случайных карточек для сессии или вернуть текущую; ответ `{batch, ordinal, size, item}` |
+| POST | `/services/random-feed/next` | Следующая карточка ленты; после 100-й формируется новый набор |
 | GET | `/services/feed` | Первая опубликованная запись; 404 при пустой ленте |
 | GET | `/services/feed/{id}?next=true` | Публичная лента; следующая по ID, переход по кругу |
 | GET | `/services/draft` | Сессия: свой черновик или `null`, без ID в URL |
@@ -159,6 +166,36 @@ Cookie: session_id=<UUID>
 черновика. Cookie jar и вкладка Authorization отключены, поэтому сессию передаёт
 только строка Headers. Серыми Postman показывает лишь служебные hidden headers,
 которые добавляет сам (`Host`, `User-Agent`, `Postman-Token`, boundary multipart).
+
+## Пагинация, 100 000 услуг, индекс и лента в Redis
+
+```bash
+python -m scripts.seed_bulk                  # добавить 100 000 услуг (Faker, ~10–30 с)
+python -m scripts.indexes create|drop|status # индекс idx_isotopic_signatures_delta_c13
+python -m scripts.indexes explain --c13-max -24.8   # EXPLAIN ANALYZE запросов GET /services
+```
+
+`GET /services` выполняет два запроса: `COUNT(*)` для `total` и страницу `ORDER BY id LIMIT/OFFSET`.
+Индекс по `delta_c13` ускоряет фильтр `c13_max`: без него — Seq Scan по всей таблице,
+с ним — Bitmap Index Scan.
+
+Лента формируется при загрузке фронтенда (`POST /services/random-feed`). Владелец ленты —
+аккаунт (`user:<id>`) или гость с HttpOnly cookie `feed_id` (`guest:<SHA-256(feed_id)>`).
+Ключи Redis с TTL сессии:
+
+| Ключ | Тип | Содержимое |
+|---|---|---|
+| `isoarch:feed:<владелец>` | HASH | `batch` — номер набора, `position` — текущий порядковый номер, `size` |
+| `isoarch:feed:<владелец>:cards` | ZSET | ID услуги → порядковый номер 1..100 (неповторяющиеся) |
+| `isoarch:feed:<владелец>:seen` | SET | ID из уже выданных наборов: следующий набор их не повторяет |
+
+```bash
+docker compose exec redis redis-cli --scan --pattern 'isoarch:feed:*'
+docker compose exec redis redis-cli ZRANGE 'isoarch:feed:<владелец>:cards' 0 -1 WITHSCORES
+```
+
+Удалённые после формирования набора карточки пропускаются. Когда непоказанных карточек
+меньше 100, в набор попадают все оставшиеся, недостающие добираются из каталога и начинается новый цикл.
 
 ## Бизнес-правила и данные
 

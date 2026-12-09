@@ -1,10 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request, Response, Query
 from sqlalchemy.orm import Session
-from api.schemas import ServiceResponse, ServiceDraftResponse, PublishRequest, LikeRequest, LikeResponse
+from api.schemas import (ServiceResponse, ServiceDraftResponse, ServicePageResponse, RandomFeedResponse,
+                         PublishRequest, LikeRequest, LikeResponse)
+from core.config import SESSION_COOKIE_SECURE
 from db.session import get_db
 from models.user import User
 from api.dependencies import get_current_user, get_optional_user
 from services import isotopic_signatures as service
+from services import random_feed
 from services.presentation import isotopic_signature_display
 
 router = APIRouter(tags=["Изотопные исследования"])
@@ -13,13 +16,61 @@ protected_responses = {401: {"description": "Требуется вход"}, 403:
                        404: {"description": "Запись недоступна"}, 409: {"description": "Конфликт состояния"}}
 
 
-@router.get("", response_model=list[ServiceResponse], summary="Опубликованные услуги с фильтрацией", openapi_extra=public_security)
+MAX_PAGE_SIZE = 100
+
+
+@router.get("", response_model=ServicePageResponse, summary="Опубликованные услуги: фильтрация и пагинация",
+            openapi_extra=public_security)
 def get_services(c13_max: float | None = Query(None, allow_inf_nan=False, description="Верхний порог δ¹³C (‰)"),
-                 filter: str = Query("", max_length=255, description="Поиск по названию"), db: Session = Depends(get_db),
-                 current_user: User | None = Depends(get_optional_user)):
-    """Публичный список. Для гостя is_creator/is_liked=0; для сессии — персональные флаги 0/1."""
-    return [isotopic_signature_display(s, current_user.id if current_user else None)
-            for s in service.list_services(db, c13_max, filter)]
+                 filter: str = Query("", max_length=255, description="Поиск по названию"),
+                 page: int = Query(1, ge=1, le=1_000_000, description="Номер страницы, начиная с 1"),
+                 limit: int = Query(10, ge=1, le=MAX_PAGE_SIZE, description=f"Размер страницы, не более {MAX_PAGE_SIZE}"),
+                 db: Session = Depends(get_db), current_user: User | None = Depends(get_optional_user)):
+    """Публичный список одной страницей: total — число записей под фильтрами, data — записи страницы.
+    Для гостя is_creator/is_liked=0; для сессии — персональные флаги 0/1."""
+    items, total = service.list_services(db, c13_max, filter, page, limit)
+    user_id = current_user.id if current_user else None
+    return {"total": total, "page": page, "limit": limit,
+            "data": [isotopic_signature_display(s, user_id) for s in items]}
+
+
+def random_feed_owner(request: Request, response: Response, current_user: User | None) -> str:
+    """Signed-in users keep a feed per account; guests get an HttpOnly feed_id cookie."""
+    token = request.cookies.get(random_feed.FEED_COOKIE)
+    owner = random_feed.feed_owner(current_user.id if current_user else None, token)
+    if owner is None:
+        token = random_feed.new_guest_token()
+        response.set_cookie(random_feed.FEED_COOKIE, token, max_age=random_feed.FEED_TTL_SECONDS,
+                            httponly=True, samesite="lax", secure=SESSION_COOKIE_SECURE, path="/")
+        owner = random_feed.feed_owner(None, token)
+    return owner
+
+
+def random_feed_display(card: dict, current_user: User | None):
+    return {**card, "item": isotopic_signature_display(card["item"], current_user.id if current_user else None)}
+
+
+@router.post("/random-feed", response_model=RandomFeedResponse, summary="Сформировать ленту в Redis или продолжить",
+             openapi_extra=public_security,
+             responses={404: {"description": "Нет опубликованных услуг"}, 503: {"description": "Redis недоступен"}})
+def start_random_feed(request: Request, response: Response, db: Session = Depends(get_db),
+                      current_user: User | None = Depends(get_optional_user)):
+    """Вызывается при загрузке приложения. Если у сессии нет ленты, в Redis сохраняется случайный набор
+    из 100 неповторяющихся опубликованных карточек с порядковыми номерами; иначе возвращается текущая карточка.
+    Гость получает cookie feed_id, авторизованный пользователь — ленту по своей сессии."""
+    return random_feed_display(random_feed.current_card(db, random_feed_owner(request, response, current_user)),
+                               current_user)
+
+
+@router.post("/random-feed/next", response_model=RandomFeedResponse, summary="Следующая карточка ленты из Redis",
+             openapi_extra=public_security,
+             responses={404: {"description": "Нет опубликованных услуг"}, 503: {"description": "Redis недоступен"}})
+def next_random_feed(request: Request, response: Response, db: Session = Depends(get_db),
+                     current_user: User | None = Depends(get_optional_user)):
+    """Перейти к следующему порядковому номеру. После просмотра всех 100 карточек формируется новый набор
+    из 100 карточек, не повторяющий показанные ранее (пока в каталоге хватает непоказанных)."""
+    return random_feed_display(random_feed.next_card(db, random_feed_owner(request, response, current_user)),
+                               current_user)
 
 
 @router.get("/feed", response_model=ServiceResponse, summary="Первая публикация ленты",
@@ -91,7 +142,7 @@ def toggle_like(id: int, req: LikeRequest, db: Session = Depends(get_db),
 
 
 # Keep LR3 clients working; canonical routes above are shown in Swagger.
-router.add_api_route("/", get_services, methods=["GET"], response_model=list[ServiceResponse], include_in_schema=False)
+router.add_api_route("/", get_services, methods=["GET"], response_model=ServicePageResponse, include_in_schema=False)
 router.add_api_route("/", create_draft, methods=["POST"], response_model=ServiceDraftResponse, status_code=201,
                      dependencies=[Depends(get_current_user), Depends(validate_create_fields)], include_in_schema=False)
 router.add_api_route("/{id}/publish", publish_draft, methods=["PUT"], response_model=ServiceResponse, include_in_schema=False)

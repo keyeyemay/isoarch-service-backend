@@ -8,8 +8,8 @@ from core import minio_client as storage
 from services.media import read_media
 
 
-def list_services(db, c13_max=None, filter_value=""):
-    return repository.search_published(db, c13_max, filter_value)
+def list_services(db, c13_max=None, filter_value="", page=1, limit=10):
+    return repository.search_published(db, c13_max, filter_value, limit, (page - 1) * limit)
 
 
 def get_feed(db, signature_id=None, next=False):

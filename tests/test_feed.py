@@ -25,6 +25,7 @@ class ApiTests(unittest.TestCase):
     def setUp(self):
         self.redis = FakeRedis(decode_responses=True)
         patch('services.auth.redis_client', self.redis).start()
+        patch('services.random_feed.redis_client', self.redis).start()
         self.engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
         @event.listens_for(self.engine, 'connect')
         def foreign_keys(conn, record):
@@ -62,10 +63,10 @@ class ApiTests(unittest.TestCase):
             'description':'Research', 'delta_n15':9.4, 'delta_c13':-18.2, **extra})
 
     def test_filtered_list_and_creator(self):
-        data = self.client.get('/api/services/').json()
+        data = self.client.get('/api/services/').json()['data']
         self.assertEqual([(s['id'],s['is_creator']) for s in data], [(1,1),(2,0)])
-        self.assertEqual([s['id'] for s in self.client.get('/api/services/?c13_max=-15').json()], [1])
-        self.assertEqual(self.client.get('/api/services/?filter=TITLE_2').json()[0]['id'], 2)
+        self.assertEqual([s['id'] for s in self.client.get('/api/services/?c13_max=-15').json()['data']], [1])
+        self.assertEqual(self.client.get('/api/services/?filter=TITLE_2').json()['data'][0]['id'], 2)
         self.assertEqual(self.client.get('/api/services/?c13_max=bad').status_code, 422)
 
     def test_feed_navigation_and_wrap(self):
@@ -201,7 +202,7 @@ class ApiTests(unittest.TestCase):
     def test_guest_read_and_rejected_writes(self):
         self.client.cookies.clear()
         for base in ('/services', '/api/services'):
-            records = self.client.get(base).json()
+            records = self.client.get(base).json()['data']
             self.assertEqual([(s['is_creator'], s['is_liked']) for s in records], [(0,0),(0,0)])
             self.assertEqual(self.client.get(base+'/feed').status_code,200)
             self.assertEqual(self.client.get(base+'/draft').status_code,401)
@@ -368,6 +369,95 @@ class ApiTests(unittest.TestCase):
         self.assertIn('session-id=', '\n'.join(response.headers.get_list('set-cookie')))
         self.assertEqual(self.client.get('/auth/me', headers=headers).status_code,401)
         self.assertIsNone(self.redis.get(session_key(token)))
+
+
+    def add_published(self, count):
+        with Session(self.engine) as db:
+            db.add_all([IsotopicSignature(creator_id=2, title=f'Bulk {n}', status='published', delta_c13=-20 - n % 5,
+                                          image_file='default_signature.png', video_file='default_signature.mp4')
+                        for n in range(count)])
+            db.commit()
+
+    def test_pagination_total_and_limits(self):
+        self.add_published(23)  # 25 published in total, ids 1, 2, 5..27
+        first = self.client.get('/services?page=1&limit=10').json()
+        self.assertEqual((first['total'], first['page'], first['limit'], len(first['data'])), (25, 1, 10, 10))
+        self.assertEqual(first['data'][0]['id'], 1)
+        last = self.client.get('/services?page=3&limit=10').json()
+        self.assertEqual(len(last['data']), 5)
+        ids = [s['id'] for page in (1, 2, 3) for s in self.client.get(f'/services?page={page}&limit=10').json()['data']]
+        self.assertEqual(len(set(ids)), 25)
+        self.assertEqual(self.client.get('/services?page=9&limit=10').json()['data'], [])
+        self.assertEqual(self.client.get('/services').json()['limit'], 10)
+        filtered = self.client.get('/services?c13_max=-24&limit=100').json()
+        self.assertEqual(filtered['total'], len(filtered['data']))
+        self.assertTrue(all(s['delta_c13'] <= -24 for s in filtered['data']))
+        for bad in ('page=0', 'limit=0', 'limit=101', 'page=x'):
+            self.assertEqual(self.client.get('/services?' + bad).status_code, 422, bad)
+
+    def feed_ids(self, client, count):
+        cards = [client.post('/services/random-feed').json()]
+        for _ in range(count - 1):
+            response = client.post('/services/random-feed/next')
+            self.assertEqual(response.status_code, 200, response.text)
+            cards.append(response.json())
+        return cards
+
+    def test_random_feed_guest_batches_of_100(self):
+        self.add_published(248)  # 250 published
+        guest = TestClient(app)
+        response = guest.post('/services/random-feed')
+        self.assertEqual(response.status_code, 200, response.text)
+        token = guest.cookies.get('feed_id')
+        self.assertIsNotNone(token)
+        self.assertIn('HttpOnly', response.headers['set-cookie'])
+        self.assertEqual(guest.post('/services/random-feed').json(), response.json())  # app reload keeps the feed
+        cards = [response.json()] + [guest.post('/services/random-feed/next').json() for _ in range(99)]
+        self.assertEqual([c['ordinal'] for c in cards], list(range(1, 101)))
+        self.assertEqual({c['batch'] for c in cards}, {1})
+        first_batch = [c['item']['id'] for c in cards]
+        self.assertEqual(len(set(first_batch)), 100)
+        self.assertTrue(all(c['item']['status'] == 'published' for c in cards))
+        key = 'isoarch:feed:guest:' + __import__('hashlib').sha256(token.encode()).hexdigest()
+        stored = self.redis.zrange(key + ':cards', 0, -1, withscores=True)
+        self.assertEqual([(int(m), int(s)) for m, s in stored], [(i, n) for n, i in enumerate(first_batch, 1)])
+        self.assertGreater(self.redis.ttl(key), 0)
+        second = guest.post('/services/random-feed/next').json()
+        self.assertEqual((second['batch'], second['ordinal']), (2, 1))
+        second_batch = [second['item']['id']] + [guest.post('/services/random-feed/next').json()['item']['id'] for _ in range(99)]
+        self.assertEqual(len(set(second_batch)), 100)
+        self.assertFalse(set(first_batch) & set(second_batch))
+        third = [guest.post('/services/random-feed/next').json() for _ in range(100)]
+        self.assertEqual({(c['batch'], c['size']) for c in third}, {(3, 100)})
+        third_batch = {c['item']['id'] for c in third}
+        self.assertEqual(len(third_batch), 100)
+        with Session(self.engine) as db:
+            published = {r.id for r in db.query(IsotopicSignature).filter_by(status='published')}
+        unseen = published - set(first_batch) - set(second_batch)
+        self.assertEqual(len(unseen), 50)
+        self.assertTrue(unseen <= third_batch)  # the 50 never shown cards come first, the rest fills up to 100
+        other = TestClient(app)
+        self.assertNotEqual(other.post('/services/random-feed').cookies.get('feed_id'), token)
+        guest.close(); other.close()
+
+    def test_random_feed_small_catalogue_user_and_deleted_cards(self):
+        cards = self.feed_ids(self.client, 3)
+        self.assertEqual([(c['batch'], c['ordinal'], c['size']) for c in cards], [(1,1,2),(1,2,2),(2,1,2)])
+        self.assertEqual({c['item']['id'] for c in cards[:2]}, {1, 2})
+        self.assertIsNone(self.client.cookies.get('feed_id'))  # signed-in user: feed is keyed by account
+        self.assertTrue(self.redis.exists('isoarch:feed:user:1:cards'))
+        current = cards[-1]['item']['id']
+        with Session(self.engine) as db:
+            db.get(IsotopicSignature, 3 - current).status = 'deleted'; db.commit()
+        nxt = self.client.post('/services/random-feed/next').json()
+        self.assertEqual((nxt['batch'], nxt['ordinal'], nxt['size'], nxt['item']['id']), (3, 1, 1, current))
+        with Session(self.engine) as db:
+            db.query(IsotopicSignature).filter_by(status='published').update({'status': 'deleted'}); db.commit()
+        self.assertEqual(self.client.post('/services/random-feed/next').status_code, 404)
+
+    def test_random_feed_redis_unavailable(self):
+        with patch('services.random_feed.redis_client.hgetall', side_effect=RedisConnectionError):
+            self.assertEqual(self.client.post('/services/random-feed').status_code, 503)
 
 
 if __name__ == '__main__':unittest.main()

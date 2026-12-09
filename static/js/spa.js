@@ -71,7 +71,8 @@ function authPage(register = false) {
 }
 async function catalog(query) {
   const params = new URLSearchParams(query);
-  const records = await api(`/services?${params}`);
+  params.set("limit", "100");
+  const {data: records} = await api(`/services?${params}`);
   return `<h1 class="page-title">Исследования</h1>
     <form class="filter-box" data-filter>
       ${field("Название", "filter", "search", params.get("filter") || "", 'maxlength="255"')}

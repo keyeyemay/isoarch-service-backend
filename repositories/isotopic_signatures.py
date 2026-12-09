@@ -23,10 +23,25 @@ def draft_for_user(db: Session, user_id: int):
     return db.query(IsotopicSignature).filter_by(creator_id=user_id, status="draft").first()
 
 
-def search_published(db: Session, c13_max: float | None = None, filter_value: str = ""):
-    query = published_query(db).options(selectinload(IsotopicSignature.likes))
+def search_published(db: Session, c13_max: float | None = None, filter_value: str = "",
+                     limit: int = 10, offset: int = 0):
+    """One page of published services and the total number matching the filters."""
+    query = published_query(db)
     if c13_max is not None:
         query = query.filter(IsotopicSignature.delta_c13 <= c13_max)
     if filter_value:
         query = query.filter(IsotopicSignature.title.ilike(f"%{filter_value}%"))
-    return query.order_by(IsotopicSignature.id.asc()).all()
+    total = query.order_by(None).count()
+    items = (query.options(selectinload(IsotopicSignature.likes))
+             .order_by(IsotopicSignature.id.asc()).offset(offset).limit(limit).all())
+    return items, total
+
+
+def published_ids(db: Session) -> list[int]:
+    return [row[0] for row in published_query(db).with_entities(IsotopicSignature.id)]
+
+
+def published_by_ids(db: Session, ids: list[int]):
+    if not ids:
+        return []
+    return published_query(db).filter(IsotopicSignature.id.in_(ids)).all()
