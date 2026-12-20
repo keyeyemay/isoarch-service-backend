@@ -460,4 +460,42 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.client.post('/services/random-feed').status_code, 503)
 
 
+    def set_en(self, id, text):
+        with Session(self.engine) as db:
+            db.get(IsotopicSignature, id).description_en = text
+            db.commit()
+
+    def test_clip_candidates_only_published_with_english_text(self):
+        en = 'Human skull from a Bronze Age burial, diet of cattle meat and grain'
+        self.set_en(1, en)
+        self.set_en(4, en)  # deleted: must not be returned
+        self.add_published(3)
+        guest = TestClient(app)
+        body = guest.get('/services/clip-candidates').json()
+        self.assertEqual((body['total'], [s['id'] for s in body['data']]), (1, [1]))
+        self.assertEqual(body['data'][0]['description_en'], en)
+        self.assertEqual(guest.get('/services/clip-candidates?c13_max=-19').json()['total'], 0)
+        self.assertEqual(guest.get('/services/clip-candidates?filter=PRIVATE_TITLE_1').json()['total'], 1)
+        page = guest.get('/services?with_en=true').json()
+        self.assertEqual((page['total'], page['data'][0]['id']), (1, 1))
+        self.assertEqual(guest.get('/services').json()['total'], 5)
+        self.assertEqual(guest.get('/services/feed/1').json()['description_en'], en)
+        guest.close()
+
+    def test_description_en_validation_on_publish(self):
+        created = self.create().json()
+        for bad in ('short', 'x' * 101, 'Кириллица не подходит для модели SigLIP, нужен английский текст!!'):
+            self.assertEqual(self.publish(created['id'], description_en=bad).status_code, 422, bad)
+        text_en = 'Bone collagen sample from a Neolithic grave with fish and deer bones'
+        response = self.publish(created['id'], description_en=text_en)
+        self.assertEqual((response.status_code, response.json()['description_en']), (200, text_en))
+        self.assertEqual(self.publish(created['id']).json()['description_en'], text_en)
+
+    def test_cors_for_tauri_origin(self):
+        response = self.client.get('/services', headers={'Origin': 'tauri://localhost'})
+        self.assertEqual(response.headers.get('access-control-allow-origin'), 'tauri://localhost')
+        self.assertIsNone(self.client.get('/services', headers={'Origin': 'http://evil.example'})
+                          .headers.get('access-control-allow-origin'))
+
+
 if __name__ == '__main__':unittest.main()

@@ -19,3 +19,9 @@ MINIO_ROOT_PASSWORD = os.environ.get("MINIO_ROOT_PASSWORD", "rootpassword")
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_VIDEO_BYTES = 64 * 1024 * 1024
 MAX_VIDEO_SECONDS = 60
+
+# Нативное приложение (Tauri) обращается к API напрямую по IP локальной сети.
+BIND_HOST = os.environ.get("BIND_HOST", "0.0.0.0")
+BIND_PORT = int(os.environ.get("BIND_PORT", "8000"))
+CORS_ORIGINS = [origin.strip() for origin in os.environ.get(
+    "CORS_ORIGINS", "tauri://localhost,http://tauri.localhost,http://localhost:1420").split(",") if origin.strip()]

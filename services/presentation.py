@@ -12,7 +12,7 @@ def build_media_url(key, default_type="image"):
 
 
 def isotopic_signature_display(signature, user_id):
-    fields = ["id", "title", "description", "status", "image_file", "video_file", "delta_n15", "delta_c13",
+    fields = ["id", "title", "description", "description_en", "status", "image_file", "video_file", "delta_n15", "delta_c13",
               "created_at", "creator_id", "moderator_id", "formed_at", "completed_at"]
     result = {field: getattr(signature, field) for field in fields}
     result.update(image_url=build_media_url(signature.image_file),

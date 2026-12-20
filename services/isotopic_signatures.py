@@ -8,8 +8,12 @@ from core import minio_client as storage
 from services.media import read_media
 
 
-def list_services(db, c13_max=None, filter_value="", page=1, limit=10):
-    return repository.search_published(db, c13_max, filter_value, limit, (page - 1) * limit)
+def list_services(db, c13_max=None, filter_value="", page=1, limit=10, with_en=False):
+    return repository.search_published(db, c13_max, filter_value, limit, (page - 1) * limit, with_en)
+
+
+def clip_candidates(db, c13_max=None, filter_value="", limit=500):
+    return repository.clip_candidates(db, c13_max, filter_value, limit)
 
 
 def get_feed(db, signature_id=None, next=False):
@@ -76,6 +80,8 @@ def publish_draft(db, signature_id, user_id, data):
     draft.description = data.description
     draft.delta_n15 = data.delta_n15
     draft.delta_c13 = data.delta_c13
+    if data.description_en is not None:
+        draft.description_en = data.description_en
     if draft.status == "draft":
         draft.status = "published"
         draft.formed_at = datetime.utcnow()

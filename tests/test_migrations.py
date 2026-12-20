@@ -38,6 +38,24 @@ class MigrationTests(unittest.TestCase):
             self.assertIsNone(db.get(IsotopicSignature,2).formed_at)
             db.add(User(username='new',password='hash'));db.commit()
         self.assertIn('moderator_id',[col['name'] for col in inspect(engine).get_columns('isotopic_signatures')])
+        # 0003: краткое описание на английском для поиска по картинке
+        self.assertIn('description_en',[col['name'] for col in inspect(engine).get_columns('isotopic_signatures')])
+        with engine.begin() as conn, self.assertRaises(Exception):
+            conn.execute(text("UPDATE isotopic_signatures SET description_en='too short' WHERE id=1"))
+        engine.dispose()
+
+    def test_clip_demo_seed_is_idempotent(self):
+        from db.clip_demo import seed_clip_demo, NEW
+        engine=create_engine('sqlite://')
+        upgrade_database(engine)
+        with Session(engine) as db:
+            seed_database(db)
+            self.assertEqual(seed_clip_demo(db), 4 + len(NEW))
+            self.assertEqual(seed_clip_demo(db), 0)
+            with_en = db.query(IsotopicSignature).filter(IsotopicSignature.description_en.is_not(None)).all()
+            self.assertEqual(len(with_en), 4 + len(NEW))
+            self.assertTrue(all(50 <= len(s.description_en) <= 100 and s.description_en.isascii() for s in with_en))
+            self.assertEqual(db.get(IsotopicSignature, 1).image_file, 'clip/cows.jpg')
         engine.dispose()
 
     def test_lr3_upgrade_adds_sessions_and_preserves_passwords(self):

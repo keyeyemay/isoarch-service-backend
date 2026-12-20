@@ -5,15 +5,19 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from api.handlers import router
 from api.users_api import router as users_api_router
 from api.services_api import router as services_api_router
 from db.seed import seed_database, seed_media
+from db.clip_demo import seed_clip_demo
+from db.session import SessionLocal
 from db.migrate import upgrade_database
 from core.minio_client import init_minio
 from core.redis_client import init_redis, redis_client
+from core.config import BIND_HOST, BIND_PORT, CORS_ORIGINS
 
 
 @asynccontextmanager
@@ -23,6 +27,8 @@ async def lifespan(app: FastAPI):
     init_minio()
     init_redis()
     seed_database()
+    with SessionLocal() as db:
+        seed_clip_demo(db)  # демо-услуги с фото и description_en для поиска по картинке
     seed_media()
     try:
         yield
@@ -45,6 +51,11 @@ async def validation_error(request, exc):
         {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
         for error in exc.errors()
     ]})
+
+# Tauri-приложение открывается с origin tauri://localhost (macOS/Linux) или http://tauri.localhost (Windows),
+# dev-режим — с http://localhost:1420. Гостевые GET-запросы идут без cookie.
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST", "OPTIONS"],
+                   allow_headers=["*"], allow_credentials=False)
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 app.include_router(router)
@@ -78,4 +89,5 @@ async def private_cache_control(request, call_next):
     return response
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    # 0.0.0.0: веб-сервис доступен по IP ноутбука в локальной сети (для нативного приложения).
+    uvicorn.run("main:app", host=BIND_HOST, port=BIND_PORT, reload=True)

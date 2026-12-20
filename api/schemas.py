@@ -3,6 +3,10 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 
+# Только печатные символы ASCII: модель SigLIP в transformers.js понимает лишь английский текст.
+ENGLISH_TEXT = r"^[ -~]+$"
+
+
 class InputModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
 
@@ -20,6 +24,7 @@ class ServiceDraftResponse(BaseModel):
     id: int
     title: str
     description: str | None
+    description_en: str | None = Field(default=None, description="Краткое описание на английском (50–100 символов) для поиска по картинке")
     delta_n15: float | None
     delta_c13: float | None
     image_file: str | None
@@ -47,6 +52,11 @@ class ServicePageResponse(BaseModel):
     data: list[ServiceResponse]
 
 
+class ClipCandidatesResponse(BaseModel):
+    total: int = Field(description="Число опубликованных услуг с английским описанием под фильтрами")
+    data: list[ServiceResponse]
+
+
 class RandomFeedResponse(BaseModel):
     batch: int = Field(description="Номер набора из 100 карточек в этой сессии, начиная с 1")
     ordinal: int = Field(description="Порядковый номер карточки в наборе, 1..size")
@@ -59,6 +69,8 @@ class PublishRequest(InputModel):
     description: str = Field(min_length=1, max_length=10000, description="Описание рациона и результатов исследования")
     delta_n15: float = Field(description="Значение δ¹⁵N, ‰")
     delta_c13: float = Field(description="Значение δ¹³C, ‰")
+    description_en: str | None = Field(default=None, min_length=50, max_length=100, pattern=ENGLISH_TEXT,
+                                       description="Краткое описание на английском, 50–100 символов ASCII; если не задано, сохраняется прежнее")
 
 
 class LikeRequest(InputModel):

@@ -7,6 +7,7 @@ FastAPI · SQLAlchemy · PostgreSQL 16 · Redis 7 · MinIO · SPA на JavaScrip
 
 - **Фронтенд (React SPA, ЛР5–ЛР7):** [isoarch-service-frontend](https://github.com/keyeyemay/isoarch-service-frontend)
 - **Демо на GitHub Pages (mock-данные):** https://keyeyemay.github.io/isoarch-service-frontend/
+- **Нативное приложение (Tauri, поиск по фото):** [isoarch-ai-native-app](https://github.com/keyeyemay/isoarch-ai-native-app)
 - **Бэкенд:** https://github.com/keyeyemay/isoarch-service-backend (ветки по лабораторным: `lab1-…` – `lab4-completed-spa-backend`)
 
 ## Что изменено после ЛР3
@@ -197,6 +198,28 @@ docker compose exec redis redis-cli ZRANGE 'isoarch:feed:<владелец>:card
 Удалённые после формирования набора карточки пропускаются. Когда непоказанных карточек
 меньше 100, в набор попадают все оставшиеся, недостающие добираются из каталога и начинается новый цикл.
 
+## Нативное приложение: поиск по фото (ветка `ai-native-clip`)
+
+Бэкенд для [isoarch-ai-native-app](https://github.com/keyeyemay/isoarch-ai-native-app)
+(Tauri + SigLIP, гость без авторизации, подключение по IP в локальной сети).
+
+```bash
+.venv/bin/python -m scripts.seed_clip_demo            # миграция 0003 + 15 демо-услуг с фото
+.venv/bin/python -m scripts.seed_clip_demo --refresh  # перезаписать description_en из db/clip_demo.py
+```
+
+- Новое поле `isotopic_signatures.description_en VARCHAR(100) NULL`, миграция `0003_clip_description_en`.
+  Это краткое описание строго на английском, 50–100 символов: CHECK `ck_signature_description_en_length`
+  в БД, `^[ -~]+$` и длина в `PublishRequest`.
+- 15 демо-услуг (4 исходные + 11 новых) с фото из Wikimedia Commons: `static/images/clip/`,
+  в MinIO они лежат по ключу `clip/<slug>.jpg`, авторы и лицензии — в `static/images/clip/CREDITS.md`.
+  Сид идемпотентный и выполняется при старте `main.py`.
+- `GET /services/clip-candidates?c13_max=&filter=` возвращает опубликованные услуги с
+  `description_en` (до 500) — набор для сравнения эмбеддингов в приложении.
+- `GET /services?with_en=true` фильтрует каталог: только услуги с описанием EN.
+- Сервер слушает `0.0.0.0:8000` (`BIND_HOST`, `BIND_PORT`), MinIO в docker-compose опубликован на `0.0.0.0:9000`.
+  CORS разрешён для `CORS_ORIGINS` (`tauri://localhost,http://tauri.localhost,http://localhost:1420`).
+
 ## Бизнес-правила и данные
 
 Три модели предметной области: `User`, `IsotopicSignature`, `SignatureLike`.
@@ -238,6 +261,8 @@ FK используют `ON DELETE RESTRICT`, каскадного удален�
 | `SESSION_TTL_SECONDS` | `86400`, положительное число секунд |
 | `SESSION_COOKIE_SECURE` | `0`; для HTTPS установить `1` |
 | `REDIS_URL` | `redis://localhost:6379/0` |
+| `BIND_HOST` / `BIND_PORT` | `0.0.0.0` / `8000` |
+| `CORS_ORIGINS` | `tauri://localhost,http://tauri.localhost,http://localhost:1420` |
 
 Медиа URL MinIO должны быть доступны браузеру. Для тестов поддерживается SQLite.
 Если старый объект отсутствует в MinIO (404), SPA показывает запасные

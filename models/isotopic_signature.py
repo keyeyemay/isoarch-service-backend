@@ -11,6 +11,8 @@ class IsotopicSignature(Base):
     id = Column(Integer, primary_key=True, index=True)
     title = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
+    # Краткое описание на английском (50–100 символов) для поиска по картинке моделью CLIP/SigLIP.
+    description_en = Column(String(100), nullable=True)
     status = Column(
         String(50), nullable=False, default="draft"
     )
@@ -49,6 +51,8 @@ class IsotopicSignature(Base):
 
     __table_args__ = (
         CheckConstraint("status IN ('draft', 'published', 'deleted')", name="ck_signature_status"),
+        CheckConstraint("description_en IS NULL OR length(description_en) BETWEEN 50 AND 100",
+                        name="ck_signature_description_en_length"),
         Index(
             "uq_user_single_draft",
             "creator_id",

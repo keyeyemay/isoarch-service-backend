@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request, Response, Query
 from sqlalchemy.orm import Session
-from api.schemas import (ServiceResponse, ServiceDraftResponse, ServicePageResponse, RandomFeedResponse,
+from api.schemas import (ServiceResponse, ServiceDraftResponse, ServicePageResponse, RandomFeedResponse, ClipCandidatesResponse,
                          PublishRequest, LikeRequest, LikeResponse)
 from core.config import SESSION_COOKIE_SECURE
 from db.session import get_db
@@ -25,13 +25,29 @@ def get_services(c13_max: float | None = Query(None, allow_inf_nan=False, descri
                  filter: str = Query("", max_length=255, description="Поиск по названию"),
                  page: int = Query(1, ge=1, le=1_000_000, description="Номер страницы, начиная с 1"),
                  limit: int = Query(10, ge=1, le=MAX_PAGE_SIZE, description=f"Размер страницы, не более {MAX_PAGE_SIZE}"),
+                 with_en: bool = Query(False, description="Только услуги с кратким описанием на английском"),
                  db: Session = Depends(get_db), current_user: User | None = Depends(get_optional_user)):
     """Публичный список одной страницей: total — число записей под фильтрами, data — записи страницы.
     Для гостя is_creator/is_liked=0; для сессии — персональные флаги 0/1."""
-    items, total = service.list_services(db, c13_max, filter, page, limit)
+    items, total = service.list_services(db, c13_max, filter, page, limit, with_en)
     user_id = current_user.id if current_user else None
     return {"total": total, "page": page, "limit": limit,
             "data": [isotopic_signature_display(s, user_id) for s in items]}
+
+
+MAX_CLIP_CANDIDATES = 500
+
+
+@router.get("/clip-candidates", response_model=ClipCandidatesResponse,
+            summary="Услуги с английским описанием для поиска по картинке (CLIP)", openapi_extra=public_security)
+def get_clip_candidates(c13_max: float | None = Query(None, allow_inf_nan=False, description="Верхний порог δ¹³C (‰)"),
+                        filter: str = Query("", max_length=255, description="Поиск по названию"),
+                        db: Session = Depends(get_db), current_user: User | None = Depends(get_optional_user)):
+    """Опубликованные услуги с полем description_en под теми же фильтрами, что и каталог (не более
+    500). Клиент считает эмбеддинги этих описаний и сравнивает их с эмбеддингом картинки."""
+    items, total = service.clip_candidates(db, c13_max, filter, MAX_CLIP_CANDIDATES)
+    user_id = current_user.id if current_user else None
+    return {"total": total, "data": [isotopic_signature_display(s, user_id) for s in items]}
 
 
 def random_feed_owner(request: Request, response: Response, current_user: User | None) -> str:

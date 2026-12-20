@@ -189,10 +189,14 @@ def seed_media():
     from minio.error import S3Error
     from core.minio_client import minio_client
     from core.config import MEDIA_BUCKET
-    for kind, mime, name in [("images", "image/png", "default_signature.png"), ("videos", "video/mp4", "default_signature.mp4")]:
+    from db.clip_demo import clip_media
+    files = [("default_signature.png", Path("static/images/default_signature.png"), "image/png"),
+             ("default_signature.mp4", Path("static/videos/default_signature.mp4"), "video/mp4")]
+    files += [(key, path, "image/jpeg") for key, path in clip_media()]
+    for name, path, mime in files:
         try:
             minio_client.stat_object(MEDIA_BUCKET, name)
         except S3Error as exc:
             if exc.code not in ("NoSuchKey", "NoSuchObject"):
                 raise
-            minio_client.fput_object(MEDIA_BUCKET, name, str(Path("static") / kind / name), content_type=mime)
+            minio_client.fput_object(MEDIA_BUCKET, name, str(path), content_type=mime)
