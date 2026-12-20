@@ -1,8 +1,13 @@
+import random
 from datetime import datetime
 from sqlalchemy import Column, DateTime, Float, ForeignKey, CheckConstraint, Index, Integer, String, Text
 from sqlalchemy.orm import relationship
 
 from db.base import Base
+
+
+def random_angle() -> float:
+    return round(random.uniform(0, 360), 1) % 360
 
 
 class IsotopicSignature(Base):
@@ -15,9 +20,13 @@ class IsotopicSignature(Base):
         String(50), nullable=False, default="draft"
     )
     image_file = Column(String(500), nullable=True)
-    video_file = Column(String(500), nullable=True)
+    model_file = Column(String(500), nullable=True)
 
-    
+    # Положение 3D-модели: углы поворота вокруг осей X и Y в градусах [0, 360).
+    # При создании услуги задаются случайно, затем их меняет асинхронный сервис.
+    rotation_x = Column(Float, nullable=False, default=lambda: random_angle())
+    rotation_y = Column(Float, nullable=False, default=lambda: random_angle())
+
     delta_n15 = Column(Float, nullable=True)
     delta_c13 = Column(Float, nullable=True)
 

@@ -1,13 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request, Response, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form, Request, Response, Query
 from sqlalchemy.orm import Session
 from api.schemas import (ServiceResponse, ServiceDraftResponse, ServicePageResponse, RandomFeedResponse,
-                         PublishRequest, LikeRequest, LikeResponse)
+                         PublishRequest, LikeRequest, LikeResponse, RotationResult, RotationResponse)
 from core.config import SESSION_COOKIE_SECURE
 from db.session import get_db
 from models.user import User
 from api.dependencies import get_current_user, get_optional_user
 from services import isotopic_signatures as service
-from services import random_feed
+from services import async_rotation, random_feed
 from services.presentation import isotopic_signature_display
 
 router = APIRouter(tags=["Изотопные исследования"])
@@ -84,10 +84,30 @@ def get_feed(db: Session = Depends(get_db), current_user: User | None = Depends(
 @router.get("/feed/{id}", response_model=ServiceResponse, summary="Публикация или следующая запись ленты",
             openapi_extra=public_security,
             responses={404: {"description": "Публикация недоступна"}})
-def get_feed_by_id(id: int, next: bool = Query(False, description="Перейти к следующей публикации по кругу"),
+def get_feed_by_id(id: int, background_tasks: BackgroundTasks,
+                   next: bool = Query(False, description="Перейти к следующей публикации по кругу "
+                                                         "и запустить асинхронный поворот её 3D-модели"),
                    db: Session = Depends(get_db), current_user: User | None = Depends(get_optional_user)):
-    """Выдать опубликованную запись; next=true переводит к следующей по ID с возвратом к первой."""
-    return isotopic_signature_display(service.get_feed(db, id, next), current_user.id if current_user else None)
+    """Выдать опубликованную запись с углами поворота 3D-модели (rotation_x, rotation_y).
+
+    next=true переводит к следующей по ID с возвратом к первой и после ответа отправляет её текущие углы
+    в асинхронный сервис (POST /rotate). Через 5–10 секунд он вернёт новые углы методом
+    PUT /services/{id}/rotation; без next запись только читается (так её опрашивает Short Polling)."""
+    record = service.get_feed(db, id, next)
+    if next:
+        background_tasks.add_task(async_rotation.request_rotation, record.id, record.rotation_x, record.rotation_y)
+    return isotopic_signature_display(record, current_user.id if current_user else None)
+
+
+@router.put("/{id}/rotation", response_model=RotationResponse, tags=["Асинхронный сервис"],
+            summary="Внести результат асинхронного сервиса: новое положение 3D-модели",
+            responses={403: {"description": "Неверный ключ асинхронного сервиса"},
+                       404: {"description": "Услуга не найдена или удалена"}})
+def put_rotation(id: int, result: RotationResult, db: Session = Depends(get_db)):
+    """Вызывается асинхронным сервисом, а не пользователем: cookie-сессия не нужна.
+    Псевдоавторизация — поле token должно совпасть с константным ключом на 8 байт (ASYNC_TOKEN)."""
+    record = service.apply_rotation(db, id, result)
+    return {"id": record.id, "rotation_x": record.rotation_x, "rotation_y": record.rotation_y}
 
 
 @router.get("/draft", response_model=ServiceDraftResponse | None, summary="Собственный черновик по сессии",
@@ -100,21 +120,22 @@ def get_draft(db: Session = Depends(get_db), current_user: User = Depends(get_cu
 
 async def validate_create_fields(request: Request):
     form = await request.form()
-    if set(form) - {"title", "image", "video"}:
-        raise HTTPException(422, "Only title, image and video may be supplied")
+    if set(form) - {"title", "image", "model"}:
+        raise HTTPException(422, "Only title, image and model may be supplied")
     if any(len(form.getlist(key)) != 1 for key in form):
         raise HTTPException(422, "Duplicate form fields are not allowed")
 
 
 @router.post("", response_model=ServiceDraftResponse, status_code=201,
              dependencies=[Depends(get_current_user), Depends(validate_create_fields)],
-             summary="Создать черновик с фото и коротким видео", responses=protected_responses)
+             summary="Создать черновик с фото и 3D-моделью", responses=protected_responses)
 def create_draft(title: str = Form(..., description="Название исследования"),
                  image: UploadFile = File(..., description="PNG/JPEG/WebP до 10 МиБ"),
-                 video: UploadFile = File(..., description="MP4 до 64 МиБ, до 60 секунд"),
+                 model: UploadFile = File(..., description="3D-модель GLB (glTF 2.0) до 32 МиБ"),
                  db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """Автор определяется сессией. Проверить оба бинарных файла, загрузить в MinIO, сохранить черновик."""
-    draft = service.create_draft(db, current_user.id, title, image, video)
+    """Автор определяется сессией. Проверить оба бинарных файла, загрузить в MinIO, сохранить черновик.
+    Углы поворота модели rotation_x и rotation_y задаются случайно."""
+    draft = service.create_draft(db, current_user.id, title, image, model)
     return isotopic_signature_display(draft, current_user.id)
 
 

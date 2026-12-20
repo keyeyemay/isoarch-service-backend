@@ -21,7 +21,7 @@ def main():
     base = os.environ.get('LR4_BASE_URL', 'http://127.0.0.1:58000')
     results = []
     image = Path('static/images/default_signature.png').read_bytes()
-    video = Path('static/videos/default_signature.mp4').read_bytes()
+    model = Path('static/models/default_signature.glb').read_bytes()
     with httpx.Client(base_url=base, timeout=20, trust_env=False) as client:
         def call(name, method, path, expected=200, **kwargs):
             response = client.request(method, path, **kwargs)
@@ -50,11 +50,11 @@ def main():
         assert call('Session identity', 'GET', '/auth/me').json()['id'] == owner['id']
         assert call('Own draft absent', 'GET', '/services/draft').json() is None
         draft = call('Upload actual binary PNG/MP4', 'POST', '/services', 201, data={'title': 'LR4 integration'}, files={
-            'image': ('фото.рус', image, 'image/png'), 'video': ('видео.рус', video, 'video/mp4')}).json()
+            'image': ('фото.рус', image, 'image/png'), 'model': ('модель.рус', model, 'model/gltf-binary')}).json()
         id = draft['id']
         assert call('Own draft without ID', 'GET', '/services/draft').json()['id'] == id
         call('Second draft rejected', 'POST', '/services', 409, data={'title': 'Duplicate'}, files={
-            'image': ('a.png', image, 'image/png'), 'video': ('a.mp4', video, 'video/mp4')})
+            'image': ('a.png', image, 'image/png'), 'model': ('a.glb', model, 'model/gltf-binary')})
         published = call('Publish own draft', 'PUT', f'/services/{id}', json={
             'description': 'LR4 integration', 'delta_n15': 9.4, 'delta_c13': -18.2}).json()
         assert published['creator_id'] == owner['id'] and published['is_creator'] == 1 and published['formed_at']
@@ -63,7 +63,7 @@ def main():
         assert updated['title'] == 'LR4 updated' and updated['description'] == 'Updated research'
         assert updated['formed_at'] == published['formed_at'] and updated['creator_id'] == owner['id']
         assert call('Assignment cookie spelling', 'GET', '/auth/me', headers={'Cookie': 'session-id=' + token}).json()['id'] == owner['id']
-        for field, expected in [('image_url', image), ('video_url', video)]:
+        for field, expected in [('image_url', image), ('model_url', model)]:
             response = client.get(published[field])
             assert response.status_code == 200 and response.content == expected
             results.append({'check': 'Real MinIO ' + field, 'bytes': len(expected), 'http_code': 200})

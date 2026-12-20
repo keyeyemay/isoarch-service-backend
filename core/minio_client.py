@@ -22,7 +22,7 @@ def init_minio():
     try:
         if not minio_client.bucket_exists(MEDIA_BUCKET):
             minio_client.make_bucket(MEDIA_BUCKET)
-        # Existing buckets also need a read policy for browser playback.
+        # Existing buckets also need a read policy: the browser loads images and models directly.
         minio_client.set_bucket_policy(MEDIA_BUCKET, json.dumps({
             "Version": "2012-10-17", "Statement": [{"Effect": "Allow",
             "Principal": {"AWS": ["*"]}, "Action": ["s3:GetObject"],
@@ -33,7 +33,7 @@ def init_minio():
 
 def upload_file_to_minio(file_data: bytes, filename: str, content_type: str) -> str:
     # Extension comes from the validated MIME type, never from an arbitrary filename.
-    extensions = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "video/mp4": "mp4"}
+    extensions = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "model/gltf-binary": "glb"}
     key = f"{uuid.uuid4().hex}.{extensions[content_type]}"
     try:
         minio_client.put_object(MEDIA_BUCKET, key, io.BytesIO(file_data), len(file_data), content_type=content_type)

@@ -2,7 +2,9 @@ from datetime import datetime
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from core.config import ASYNC_TOKEN
 from models import IsotopicSignature, SignatureLike
+from models.isotopic_signature import random_angle
 from repositories import isotopic_signatures as repository
 from core import minio_client as storage
 from services.media import read_media
@@ -30,7 +32,7 @@ def get_draft(db, user_id):
     return repository.draft_for_user(db, user_id)
 
 
-def create_draft(db: Session, user_id: int, title: str, image, video):
+def create_draft(db: Session, user_id: int, title: str, image, model):
     title = title.strip()
     if not title or len(title) > 255:
         raise HTTPException(422, "Title must contain 1–255 characters")
@@ -38,13 +40,14 @@ def create_draft(db: Session, user_id: int, title: str, image, video):
         raise HTTPException(409, "Draft already exists")
     # Validate both files before writing either one.
     image_data, image_type = read_media(image, "image")
-    video_data, video_type = read_media(video, "video")
+    model_data, model_type = read_media(model, "model")
     uploaded = []
     try:
         uploaded.append(storage.upload_file_to_minio(image_data, image.filename, image_type))
-        uploaded.append(storage.upload_file_to_minio(video_data, video.filename, video_type))
-        draft = IsotopicSignature(title=title, status="draft", image_file=uploaded[0],
-                                  video_file=uploaded[1], creator_id=user_id)
+        uploaded.append(storage.upload_file_to_minio(model_data, model.filename, model_type))
+        # Начальное положение 3D-модели задаётся случайно.
+        draft = IsotopicSignature(title=title, status="draft", image_file=uploaded[0], model_file=uploaded[1],
+                                  rotation_x=random_angle(), rotation_y=random_angle(), creator_id=user_id)
         db.add(draft)
         db.commit()
     except Exception as exc:
@@ -58,6 +61,20 @@ def create_draft(db: Session, user_id: int, title: str, image, video):
         raise
     db.refresh(draft)
     return draft
+
+
+def apply_rotation(db, signature_id, data):
+    """Save the result of the async service. Pseudo-authorization: the 8-byte key must match."""
+    if data.token != ASYNC_TOKEN:
+        raise HTTPException(403, "Invalid async service token")
+    record = repository.by_id(db, signature_id)
+    if record is None or record.status == "deleted":
+        raise HTTPException(404, "Service not found")
+    record.rotation_x = data.rotation_x
+    record.rotation_y = data.rotation_y
+    db.commit()
+    db.refresh(record)
+    return record
 
 
 def owned_service(db, signature_id, user_id):

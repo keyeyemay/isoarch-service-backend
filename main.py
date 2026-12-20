@@ -30,12 +30,14 @@ async def lifespan(app: FastAPI):
         redis_client.close()
 
 
-app = FastAPI(title="IsoArch — Изотопные сигнатуры", version="4.0.0", lifespan=lifespan, docs_url=None,
-              description="ЛР4. Публичное чтение; черновики и изменения требуют cookie-сессии. "
+app = FastAPI(title="IsoArch — Изотопные сигнатуры", version="5.0.0", lifespan=lifespan, docs_url=None,
+              description="ЛР4 + доп. ЛР «Межсервисное взаимодействие». Публичное чтение; черновики и изменения требуют cookie-сессии. "
                           "Сначала выполните POST /auth/login. Браузер отправляет cookie автоматически. "
                           "В Postman: Cookie: session_id=<UUID> из Set-Cookie. "
                           "Регистрация и вход доступны гостям. Статус операции задаёт HTTP-код; "
-                          "поле status услуги обозначает её состояние в предметной области.")
+                          "поле status услуги обозначает её состояние в предметной области. "
+                          "GET /services/feed/{id}?next=true запускает асинхронный сервис (Rust), который через "
+                          "5–10 секунд вносит новые углы 3D-модели методом PUT /services/{id}/rotation с ключом.")
 
 
 @app.exception_handler(RequestValidationError)

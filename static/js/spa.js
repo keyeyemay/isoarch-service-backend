@@ -13,17 +13,13 @@ const isotope = (value) => value == null ? "—" : `${Number(value).toFixed(1)} 
 // Keep the LR3 placeholders when a legacy MinIO object is missing.
 document.addEventListener("error", (event) => {
   const media = event.target;
-  if (!(media instanceof HTMLImageElement || media instanceof HTMLVideoElement)) return;
+  if (!(media instanceof HTMLImageElement)) return;
   if (media.closest(".media-preview")) return;
-  const fallback = media instanceof HTMLVideoElement
-    ? "/static/videos/default_signature.mp4" : "/static/images/default_signature.png";
+  const fallback = "/static/images/default_signature.png";
   if (media.getAttribute("src") === fallback) return;
   media.src = fallback;
-  if (media instanceof HTMLImageElement && media.hasAttribute("data-video-poster")) {
-    const video = view.querySelector(".feed__video");
-    if (video) video.poster = fallback;
-  }
 }, true);
+const angle = (value) => `${Number(value).toFixed(1)}°`;
 
 async function api(path, options = {}) {
   const response = await fetch(path, {credentials: "same-origin", ...options});
@@ -88,8 +84,9 @@ async function catalog(query) {
 }
 async function feed(id) {
   const s = await api(id ? `/services/feed/${id}` : "/services/feed");
-  return `<video class="feed__video" src="${escapeHTML(s.video_url)}" poster="${escapeHTML(s.image_url)}" autoplay muted loop playsinline controls></video>
-    <img hidden data-video-poster src="${escapeHTML(s.image_url)}" alt="">
+  // ЛР4-интерфейс без Three.js: 3D-модель показывает React SPA, здесь — фото и углы модели.
+  return `<img class="feed__video" src="${escapeHTML(s.image_url)}" alt="${escapeHTML(s.title)}">
+    <a class="feed__model" href="${escapeHTML(s.model_url)}" download>3D-модель · X ${angle(s.rotation_x)} · Y ${angle(s.rotation_y)}</a>
     <div class="feed__gradient"></div><div class="feed__overlay"><div class="feed__row">
       <div class="feed__info"><h1 class="feed__title">${escapeHTML(s.title)}</h1>
       <input type="checkbox" id="desc-toggle" class="desc-toggle__checkbox"><p class="feed__description">${escapeHTML(s.description)}</p>
@@ -108,8 +105,8 @@ async function draftPage() {
       <img ${draft ? "" : 'data-preview="image"'} src="${escapeHTML(draft?.image_url || '/static/images/default_signature.png')}" alt="Фото образца">
     </div><span class="upload-card__label">Фото образца</span></div>
     <div class="upload-card"><div class="upload-card__preview">
-      <video ${draft ? "" : 'data-preview="video"'} src="${escapeHTML(draft?.video_url || '/static/videos/default_signature.mp4')}" controls muted loop autoplay playsinline></video>
-    </div><span class="upload-card__label">Видео анализа</span></div>
+      <p class="helper">${draft ? `<a href="${escapeHTML(draft.model_url)}" download>Скачать GLB</a> · X ${angle(draft.rotation_x)} · Y ${angle(draft.rotation_y)}` : "GLB-модель просматривается на странице «Лента» React SPA"}</p>
+    </div><span class="upload-card__label">3D-модель</span></div>
   </div>`;
   if (draft) return `<h1 class="page-title">Публикация</h1><h2>${escapeHTML(draft.title)}</h2>
     ${media}
@@ -119,12 +116,12 @@ async function draftPage() {
       ${field("δ¹³C (‰)", "delta_c13", "number", draft.delta_c13 ?? "", 'required step="any"')}
       <button class="btn btn--primary" type="submit">Опубликовать</button>
     </form><p><button type="button" class="btn btn--secondary" data-delete="${draft.id}">Удалить черновик</button></p>`;
-  return `<h1 class="page-title">Новое исследование</h1><p class="helper">Сначала загрузите фото и короткое видео, затем заполните результаты анализа.</p>
+  return `<h1 class="page-title">Новое исследование</h1><p class="helper">Сначала загрузите фото и 3D-модель, затем заполните результаты анализа.</p>
     ${media}
     <form class="form-stack" data-create>
       ${field("Название", "title", "text", "", 'required maxlength="255"')}
       ${field("Фото: PNG, JPEG, WebP до 10 МиБ", "image", "file", "", 'required accept="image/png,image/jpeg,image/webp"')}
-      ${field("Видео: MP4 до 64 МиБ и 60 секунд", "video", "file", "", 'required accept="video/mp4"')}
+      ${field("3D-модель: GLB (glTF 2.0) до 32 МиБ", "model", "file", "", 'required accept=".glb,model/gltf-binary"')}
       <button class="btn btn--primary" type="submit">Сохранить черновик</button>
     </form>`;
 }
@@ -258,7 +255,7 @@ document.addEventListener("change", (event) => {
     const url = URL.createObjectURL(input.files[0]); previewUrls.push(url);
     preview.src = url; preview.hidden = false;
   } else {
-    preview.src = input.name === "video" ? "/static/videos/default_signature.mp4" : "/static/images/default_signature.png";
+    preview.src = "/static/images/default_signature.png";
   }
 });
 window.addEventListener("hashchange", render);

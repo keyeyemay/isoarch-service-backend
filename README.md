@@ -1,13 +1,34 @@
 # IsoArch · Изотопные сигнатуры
 
 **Лабораторная работа №4 · Вариант 18.** Веб-сервис исследований костных
-останков: δ¹⁵N, δ¹³C, описание рациона, фото, короткое видео и лайки.
+останков: δ¹⁵N, δ¹³C, описание рациона, фото, 3D-модель (GLB) и лайки.
 
 FastAPI · SQLAlchemy · PostgreSQL 16 · Redis 7 · MinIO · SPA на JavaScript.
 
 - **Фронтенд (React SPA, ЛР5–ЛР7):** [isoarch-service-frontend](https://github.com/keyeyemay/isoarch-service-frontend)
 - **Демо на GitHub Pages (mock-данные):** https://keyeyemay.github.io/isoarch-service-frontend/
 - **Бэкенд:** https://github.com/keyeyemay/isoarch-service-backend (ветки по лабораторным: `lab1-…` – `lab4-completed-spa-backend`)
+
+## Доп. ЛР «Межсервисное взаимодействие» (ветка `async-service-threejs`)
+
+Видео услуги заменено 3D-моделью GLB, у услуги два угла поворота модели, а отложенное изменение
+положения выполняет асинхронный сервис на Rust ([isoarch-async-service](../isoarch-async-service)).
+
+- **Модель данных:** `video_file` → `model_file` (GLB в MinIO), `rotation_x` и `rotation_y` —
+  углы в градусах [0, 360), при создании услуги задаются случайно (миграция `0003_model_rotation`).
+  `POST /services` принимает `title`, `image` и `model` (glTF 2.0 binary до 32 МиБ, проверяются
+  заголовок, длина и JSON-блок). Модель по умолчанию — `static/models/default_signature.glb`
+  (стилизованная бедренная кость, `scripts/generate_models.py`).
+- **Запуск асинхронного действия:** `GET /services/feed/{id}?next=true` возвращает следующую
+  запись и после ответа (BackgroundTasks) отправляет её углы в `POST {ASYNC_SERVICE_URL}/rotate`.
+  Без `next` метод только читает запись — так его опрашивает Short Polling фронтенда.
+- **Приём результата:** `PUT /services/{id}/rotation` с телом `{token, rotation_x, rotation_y}`.
+  Псевдоавторизация — `if token != ASYNC_TOKEN: 403`. Асинхронный сервис обращается к основному
+  только по HTTP, в БД не ходит.
+- Порядок показа (скриншоты 1–8): [docs/async_demo_steps.md](docs/async_demo_steps.md),
+  коллекция Insomnia: [insomnia_async_collection.json](insomnia_async_collection.json).
+- Диаграммы (развёртывание, ER, вторая диаграмма последовательности) — в репозитории фронтенда,
+  `docs/diagrams/`.
 
 ## Что изменено после ЛР3
 
@@ -221,8 +242,8 @@ FK используют `ON DELETE RESTRICT`, каскадного удален�
 Даты и системные поля вычисляет сервер; модератор остаётся NULL.
 Лайки идемпотентны и доступны только опубликованным услугам.
 
-Изображения: PNG/JPEG/WebP до 10 МиБ; видео: MP4 до 64 МиБ и 60 секунд.
-Проверяются MIME, сигнатуры файлов, структура MP4 и длительность `mvhd`.
+Изображения: PNG/JPEG/WebP до 10 МиБ; 3D-модель: GLB (glTF 2.0) до 32 МиБ.
+Проверяются MIME и сигнатуры изображений, заголовок, длина и JSON-блок GLB.
 Оба файла проверяются до загрузки. Имена объектов — UUID латиницей.
 При ошибке второй загрузки/БД уже загруженные объекты удаляются;
 ошибка уборки при недоступном MinIO записывается в серверный лог.
@@ -231,7 +252,9 @@ FK используют `ON DELETE RESTRICT`, каскадного удален�
 
 | Переменная | По умолчанию |
 |---|---|
-| `DATABASE_URL` | `postgresql://isoarch_user:isoarch_password@localhost:5432/isoarch_db` |
+| `DATABASE_URL` | `postgresql://isoarch_user:isoarch_password@localhost:5432/isoarch_async_db` (создаётся при старте) |
+| `ASYNC_SERVICE_URL` | `http://127.0.0.1:8001` — асинхронный сервис (Rust) |
+| `ASYNC_TOKEN` | `IsoArch8` — ключ на 8 байт для `PUT /services/{id}/rotation` |
 | `MINIO_ENDPOINT` | `http://localhost:9000` |
 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | `root` / `rootpassword` |
 | `MEDIA_BUCKET` | `isoarchservice` |
@@ -241,9 +264,9 @@ FK используют `ON DELETE RESTRICT`, каскадного удален�
 
 Медиа URL MinIO должны быть доступны браузеру. Для тестов поддерживается SQLite.
 Если старый объект отсутствует в MinIO (404), SPA показывает запасные
-`static/images/default_signature.png` и `static/videos/default_signature.mp4`,
+`static/images/default_signature.png` (а React SPA — модель `default_signature.glb`),
 как интерфейс ЛР3. Это не восстанавливает исходный объект: для оригинального
-медиа нужен сам файл или резервная копия MinIO. Черновик показывает фото и видео
+медиа нужен сам файл или резервная копия MinIO. Черновик показывает фото и 3D-модель
 через `image_url`/`video_url`, возвращаемые API.
 
 ## Проверки

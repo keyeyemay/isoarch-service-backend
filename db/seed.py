@@ -61,7 +61,7 @@ def seed_database(db: Session | None = None):
                     created_at=datetime(2024, 3, 12, 10, 0, 0),
                     formed_at=datetime(2024, 3, 12, 14, 30, 0),
                     image_file="default_signature.png",
-                    video_file="default_signature.mp4",
+                    model_file="default_signature.glb",
                     creator_id=1,
                 ),
                 IsotopicSignature(
@@ -78,7 +78,7 @@ def seed_database(db: Session | None = None):
                     created_at=datetime(2024, 5, 2, 9, 15, 0),
                     formed_at=datetime(2024, 5, 2, 11, 45, 0),
                     image_file="default_signature.png",
-                    video_file="default_signature.mp4",
+                    model_file="default_signature.glb",
                     creator_id=1,
                 ),
                 IsotopicSignature(
@@ -94,7 +94,7 @@ def seed_database(db: Session | None = None):
                     created_at=datetime(2023, 11, 20, 12, 0, 0),
                     formed_at=datetime(2023, 11, 20, 16, 20, 0),
                     image_file="default_signature.png",
-                    video_file="default_signature.mp4",
+                    model_file="default_signature.glb",
                     creator_id=2,
                 ),
                 IsotopicSignature(
@@ -111,7 +111,7 @@ def seed_database(db: Session | None = None):
                     created_at=datetime(2024, 1, 9, 8, 30, 0),
                     formed_at=datetime(2024, 1, 9, 10, 15, 0),
                     image_file="default_signature.png",
-                    video_file="default_signature.mp4",
+                    model_file="default_signature.glb",
                     creator_id=1,
                 ),
                 IsotopicSignature(
@@ -127,7 +127,7 @@ def seed_database(db: Session | None = None):
                     created_at=datetime(2024, 6, 18, 14, 0, 0),
                     formed_at=None,
                     image_file="default_signature.png",
-                    video_file="default_signature.mp4",
+                    model_file="default_signature.glb",
                     creator_id=2,
                 ),
                 IsotopicSignature(
@@ -140,7 +140,7 @@ def seed_database(db: Session | None = None):
                     created_at=datetime(2023, 8, 1, 11, 0, 0),
                     formed_at=datetime(2023, 8, 1, 13, 0, 0),
                     image_file="default_signature.png",
-                    video_file="default_signature.mp4",
+                    model_file="default_signature.glb",
                     creator_id=1,
                 ),
             ]
@@ -189,7 +189,7 @@ def seed_media():
     from minio.error import S3Error
     from core.minio_client import minio_client
     from core.config import MEDIA_BUCKET
-    for kind, mime, name in [("images", "image/png", "default_signature.png"), ("videos", "video/mp4", "default_signature.mp4")]:
+    for kind, mime, name in [("images", "image/png", "default_signature.png"), ("models", "model/gltf-binary", "default_signature.glb")]:
         try:
             minio_client.stat_object(MEDIA_BUCKET, name)
         except S3Error as exc:

@@ -1,0 +1,148 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_source": "isoarch",
+  "resources": [
+    {
+      "_id": "wrk_isoarch",
+      "_type": "workspace",
+      "parentId": null,
+      "name": "IsoArch · Межсервисное взаимодействие",
+      "scope": "collection"
+    },
+    {
+      "_id": "env_base",
+      "_type": "environment",
+      "parentId": "wrk_isoarch",
+      "name": "Base",
+      "data": {
+        "main": "http://127.0.0.1:8000",
+        "async": "http://127.0.0.1:8001",
+        "id": 1,
+        "next_id": 2,
+        "token": "IsoArch8"
+      }
+    },
+    {
+      "_id": "fld_async",
+      "_type": "request_group",
+      "parentId": "wrk_isoarch",
+      "name": "Доп. ЛР: асинхронный сервис"
+    },
+    {
+      "_id": "req_1",
+      "_type": "request",
+      "parentId": "fld_async",
+      "name": "3. Лента с next=true (запуск асинхронного сервиса)",
+      "method": "GET",
+      "url": "{{ _.main }}/services/feed/{{ _.id }}?next=true",
+      "description": "Возвращает следующую по ID запись и отправляет её углы в Rust-сервис.",
+      "headers": [],
+      "body": {},
+      "parameters": [],
+      "authentication": {}
+    },
+    {
+      "_id": "req_2",
+      "_type": "request",
+      "parentId": "fld_async",
+      "name": "4. Лента по id услуги (новые углы через 5–10 с)",
+      "method": "GET",
+      "url": "{{ _.main }}/services/feed/{{ _.next_id }}",
+      "description": "",
+      "headers": [],
+      "body": {},
+      "parameters": [],
+      "authentication": {}
+    },
+    {
+      "_id": "req_3",
+      "_type": "request",
+      "parentId": "fld_async",
+      "name": "5. Метод асинхронного сервиса POST /rotate",
+      "method": "POST",
+      "url": "{{ _.async }}/rotate",
+      "description": "Отвечает сразу 202 и delay_seconds; результат вносится в основной сервис с задержкой.",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"id\": 2,\n  \"rotation_x\": 0,\n  \"rotation_y\": 0\n}"
+      },
+      "parameters": [],
+      "authentication": {}
+    },
+    {
+      "_id": "req_4",
+      "_type": "request",
+      "parentId": "fld_async",
+      "name": "6. Лента по id услуги (результат с задержкой)",
+      "method": "GET",
+      "url": "{{ _.main }}/services/feed/{{ _.next_id }}",
+      "description": "",
+      "headers": [],
+      "body": {},
+      "parameters": [],
+      "authentication": {}
+    },
+    {
+      "_id": "req_5",
+      "_type": "request",
+      "parentId": "fld_async",
+      "name": "7. Внести результат с ключом PUT /services/{id}/rotation",
+      "method": "PUT",
+      "url": "{{ _.main }}/services/{{ _.next_id }}/rotation",
+      "description": "",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"token\": \"IsoArch8\",\n  \"rotation_x\": 90,\n  \"rotation_y\": 180\n}"
+      },
+      "parameters": [],
+      "authentication": {}
+    },
+    {
+      "_id": "req_6",
+      "_type": "request",
+      "parentId": "fld_async",
+      "name": "7a. Неверный ключ → 403",
+      "method": "PUT",
+      "url": "{{ _.main }}/services/{{ _.next_id }}/rotation",
+      "description": "",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"token\": \"WrongKey\",\n  \"rotation_x\": 90,\n  \"rotation_y\": 180\n}"
+      },
+      "parameters": [],
+      "authentication": {}
+    },
+    {
+      "_id": "req_7",
+      "_type": "request",
+      "parentId": "fld_async",
+      "name": "8. Лента по id услуги (углы из шага 7)",
+      "method": "GET",
+      "url": "{{ _.main }}/services/feed/{{ _.next_id }}",
+      "description": "",
+      "headers": [],
+      "body": {},
+      "parameters": [],
+      "authentication": {}
+    }
+  ]
+}

@@ -36,6 +36,10 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(db.get(IsotopicSignature,1).image_file,'image.png')
             self.assertEqual(len(db.get(IsotopicSignature,1).likes),1)
             self.assertIsNone(db.get(IsotopicSignature,2).formed_at)
+            # 0003: the MP4 is replaced by the default 3D model, angles are random in [0, 360).
+            record = db.get(IsotopicSignature,1)
+            self.assertEqual(record.model_file,'default_signature.glb')
+            self.assertTrue(0 <= record.rotation_x < 360 and 0 <= record.rotation_y < 360)
             db.add(User(username='new',password='hash'));db.commit()
         self.assertIn('moderator_id',[col['name'] for col in inspect(engine).get_columns('isotopic_signatures')])
         engine.dispose()

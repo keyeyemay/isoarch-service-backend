@@ -10,15 +10,15 @@ from main import app
 from db.base import Base
 from db.session import get_db
 from models import IsotopicSignature, User, SignatureLike
-from services.media import mp4_duration
+from services.media import check_glb
 from fastapi import HTTPException
 from services.auth import hash_password, session_key, active_logins, active_sessions, USERNAMES_KEY
 from fakeredis import FakeRedis
 from redis.exceptions import ConnectionError as RedisConnectionError
-from core.config import SESSION_TTL_SECONDS
+from core.config import SESSION_TTL_SECONDS, ASYNC_TOKEN
 
 IMAGE = Path('static/images/default_signature.png').read_bytes()
-VIDEO = Path('static/videos/default_signature.mp4').read_bytes()
+MODEL = Path('static/models/default_signature.glb').read_bytes()
 
 
 class ApiTests(unittest.TestCase):
@@ -36,7 +36,7 @@ class ApiTests(unittest.TestCase):
             db.flush()
             for id, owner, status, c13 in [(1,1,'published',-18.2),(2,2,'published',-13.5),(3,2,'draft',None),(4,1,'deleted',-20)]:
                 db.add(IsotopicSignature(id=id, creator_id=owner, title=f'PRIVATE_TITLE_{id}', status=status,
-                                        delta_c13=c13, image_file='default_signature.png', video_file='default_signature.mp4'))
+                                        delta_c13=c13, image_file='default_signature.png', model_file='default_signature.glb', rotation_x=10.0, rotation_y=20.0))
             db.commit()
         def override_db():
             with Session(self.engine) as db:
@@ -47,6 +47,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.put = patch('core.minio_client.minio_client.put_object').start()
         self.remove = patch('core.minio_client.minio_client.remove_object').start()
+        # The Rust service is not running in tests: only check that the feed asks for a rotation.
+        self.rotate = patch('services.async_rotation.request_rotation').start()
 
     def tearDown(self):
         self.client.close()
@@ -54,9 +56,9 @@ class ApiTests(unittest.TestCase):
         patch.stopall()
         self.engine.dispose()
 
-    def create(self, data=None, image=IMAGE, video=VIDEO):
+    def create(self, data=None, image=IMAGE, model=MODEL, model_type='model/gltf-binary'):
         return self.client.post('/api/services/', data=data or {'title': 'New service'}, files={
-            'image': ('фото.рус', image, 'image/png'), 'video': ('видео.рус', video, 'video/mp4')})
+            'image': ('фото.рус', image, 'image/png'), 'model': ('модель.рус', model, model_type)})
 
     def publish(self, id, **extra):
         return self.client.put(f'/api/services/{id}/publish', json={
@@ -87,7 +89,10 @@ class ApiTests(unittest.TestCase):
         response = self.create();self.assertEqual(response.status_code,201,response.text)
         id = response.json()['id']
         self.assertRegex(response.json()['image_file'],r'^[0-9a-f]{32}\.png$')
-        self.assertRegex(response.json()['video_file'],r'^[0-9a-f]{32}\.mp4$')
+        self.assertRegex(response.json()['model_file'],r'^[0-9a-f]{32}\.glb$')
+        self.assertEqual(self.put.call_args_list[1].kwargs['content_type'], 'model/gltf-binary')
+        for field in ('rotation_x', 'rotation_y'):
+            self.assertTrue(0 <= response.json()[field] < 360)
         self.assertEqual(self.client.get('/api/services/draft').json()['id'],id)
         self.assertEqual(self.create().status_code,409)
         with Session(self.engine) as db:
@@ -133,19 +138,48 @@ class ApiTests(unittest.TestCase):
     def test_files_required_and_validated_before_storage(self):
         self.assertEqual(self.client.post('/api/services/',data={'title':'No files'}).status_code,422)
         self.assertEqual(self.create(image=b'not an image').status_code,422)
-        self.assertEqual(self.create(video=b'not a video').status_code,422)
+        self.assertEqual(self.create(model=b'not a model').status_code,422)
+        self.assertEqual(self.create(model=IMAGE, model_type='image/png').status_code,422)
         self.put.assert_not_called()
         self.assertIsNone(self.client.get('/api/services/draft').json())
 
-    def test_short_video_duration(self):
-        import struct
-        long_video = bytearray(VIDEO)
-        offset=long_video.index(b'mvhd')+4
-        scale=struct.unpack_from('>I',long_video,offset+12)[0]
-        struct.pack_into('>I',long_video,offset+16,scale*61)
-        self.assertEqual(mp4_duration(long_video),61)
-        self.assertEqual(self.create(video=bytes(long_video)).status_code,422)
-        self.put.assert_not_called()
+    def test_glb_validation(self):
+        check_glb(MODEL)
+        # Browsers often send .glb without a MIME type: the content decides.
+        for model_type in ('', 'application/octet-stream'):
+            with self.subTest(model_type=model_type):
+                response = self.create(model_type=model_type)
+                self.assertEqual(response.status_code, 201, response.text)
+                self.assertEqual(self.client.delete(f"/api/services/{response.json()['id']}").status_code, 204)
+        truncated = MODEL[:-4]
+        wrong_version = MODEL[:4] + (1).to_bytes(4, 'little') + MODEL[8:]
+        for data in (truncated, wrong_version, b'glTF' + bytes(16)):
+            with self.subTest(size=len(data)):
+                self.assertEqual(self.create(model=data).status_code, 422)
+
+    def test_feed_next_starts_async_rotation(self):
+        self.assertEqual(self.client.get('/api/services/feed/1').json()['rotation_x'], 10.0)
+        self.rotate.assert_not_called()  # Short Polling reads the record without side effects
+        response = self.client.get('/services/feed/1?next=true')
+        self.assertEqual(response.json()['id'], 2)
+        self.rotate.assert_called_once_with(2, 10.0, 20.0)
+        self.client.get('/services/feed/3?next=true')  # draft: 404, nothing is started
+        self.assertEqual(self.rotate.call_count, 1)
+
+    def test_rotation_result_requires_token(self):
+        self.client.cookies.clear()  # the async service has no user session
+        body = {'token': ASYNC_TOKEN, 'rotation_x': 55.5, 'rotation_y': 301.25}
+        self.assertEqual(len(ASYNC_TOKEN.encode()), 8)
+        self.assertEqual(self.client.put('/services/2/rotation', json={**body, 'token': 'WrongKey'}).status_code, 403)
+        self.assertEqual(self.client.put('/services/2/rotation', json={k: v for k, v in body.items() if k != 'token'}).status_code, 422)
+        for bad in (-1, 360, 'NaN'):
+            self.assertEqual(self.client.put('/services/2/rotation', json={**body, 'rotation_x': bad}).status_code, 422)
+        self.assertEqual(self.client.put('/services/4/rotation', json=body).status_code, 404)
+        self.assertEqual(self.client.put('/services/999/rotation', json=body).status_code, 404)
+        response = self.client.put('/services/2/rotation', json=body)
+        self.assertEqual(response.json(), {'id': 2, 'rotation_x': 55.5, 'rotation_y': 301.25})
+        feed = self.client.get('/services/feed/2').json()
+        self.assertEqual((feed['rotation_x'], feed['rotation_y']), (55.5, 301.25))
 
     def test_storage_failure_does_not_persist_draft(self):
         self.put.side_effect=RuntimeError('unavailable')
@@ -207,7 +241,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.client.get(base+'/feed').status_code,200)
             self.assertEqual(self.client.get(base+'/draft').status_code,401)
             for method, path, kwargs in [
-                ('POST', base, {'data':{'title':'Guest'}, 'files':{'image':('a.png',IMAGE,'image/png'),'video':('a.mp4',VIDEO,'video/mp4')}}),
+                ('POST', base, {'data':{'title':'Guest'}, 'files':{'image':('a.png',IMAGE,'image/png'),'model':('a.glb',MODEL,'model/gltf-binary')}}),
                 ('PUT',base+'/1',{'json':{'description':'x','delta_n15':1,'delta_c13':1}}),
                 ('DELETE',base+'/1',{}), ('POST',base+'/1/like',{'json':{'like':1}})]:
                 self.assertEqual(self.client.request(method,path,**kwargs).status_code,401)
@@ -374,7 +408,7 @@ class ApiTests(unittest.TestCase):
     def add_published(self, count):
         with Session(self.engine) as db:
             db.add_all([IsotopicSignature(creator_id=2, title=f'Bulk {n}', status='published', delta_c13=-20 - n % 5,
-                                          image_file='default_signature.png', video_file='default_signature.mp4')
+                                          image_file='default_signature.png', model_file='default_signature.glb')
                         for n in range(count)])
             db.commit()
 

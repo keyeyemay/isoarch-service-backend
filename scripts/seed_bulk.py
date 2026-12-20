@@ -18,6 +18,7 @@ from db.migrate import upgrade_database
 from db.seed import seed_database
 from db.session import SessionLocal
 from models import IsotopicSignature, User
+from models.isotopic_signature import random_angle
 
 KINDS = ["Погребение", "Курган", "Могильник", "Захоронение", "Некрополь", "Склеп"]
 EPOCHS = ["Неолит", "Энеолит", "Бронза", "Железный век", "Скифы", "Сарматы", "Античность", "Средневековье"]
@@ -50,7 +51,10 @@ def make_row(fake: Faker, creator_ids: list[int]) -> dict:
         "description": f"{random.choice(DIETS).capitalize()}. {fake.paragraph(nb_sentences=2)}",
         "status": status,
         "image_file": "default_signature.png",
-        "video_file": "default_signature.mp4",
+        "model_file": "default_signature.glb",
+        # Начальное положение 3D-модели — случайное, как и при создании услуги через API.
+        "rotation_x": random_angle(),
+        "rotation_y": random_angle(),
         "delta_n15": round(random.uniform(5.0, 15.0), 1),
         "delta_c13": round(random.uniform(-25.0, -10.0), 1),
         "creator_id": random.choice(creator_ids),
